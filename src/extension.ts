@@ -4,10 +4,14 @@ import * as fs from 'fs';
 import { exec } from 'child_process';
 
 let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
+let diagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 
 export function activate(context: vscode.ExtensionContext) {
     const secretsProvider = new SecretsProvider();
     vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
+
+    // Initialize the diagnostics collection
+    diagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
 
     // Load existing results on activation
     loadExistingResults(secretsProvider);
@@ -33,14 +37,14 @@ export function activate(context: vscode.ExtensionContext) {
         const outputFile = path.join(workspaceRoot, '.s1', 'secrets-results.json');
 
         if (!fs.existsSync(path.dirname(outputFile))) {
-            fs.mkdirSync(path.dirname(outputFile)), { recursive: true };
+            fs.mkdirSync(path.dirname(outputFile), { recursive: true });
         }
 
         exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan secret --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
-            if (error) {
-                vscode.window.showErrorMessage(`Error: ${stderr}`);
-                return;
-            }
+            // if (error) {
+            //     vscode.window.showErrorMessage(`Error: ${stderr}`);
+            //     return;
+            // }
 
             fs.readFile(outputFile, 'utf8', (err, data) => {
                 if (err) {
@@ -97,7 +101,13 @@ function loadExistingResults(secretsProvider: SecretsProvider) {
 
 // Update diagnostics for findings
 function updateDiagnostics(results: any[], workspaceRoot: string) {
-    const diagnostics = vscode.languages.createDiagnosticCollection('secrets');
+    if (!diagnosticsCollection) {
+        diagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
+    }
+
+    // Clear existing diagnostics
+    diagnosticsCollection.clear();
+
     const diagnosticMap = new Map<string, vscode.Diagnostic[]>();
 
     results.forEach((result: any) => {
@@ -116,7 +126,7 @@ function updateDiagnostics(results: any[], workspaceRoot: string) {
     });
 
     diagnosticMap.forEach((diags, file) => {
-        diagnostics.set(vscode.Uri.file(file), diags);
+        diagnosticsCollection!.set(vscode.Uri.file(file), diags);
     });
 }
 
