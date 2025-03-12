@@ -18,23 +18,43 @@
     "commands": [
       {
         "command": "new-s1-extension.scan",
-        "title": "Scan for Secrets"
+        "title": "Scan for Secrets",
+        "icon": {
+          "light": "media/refresh-light.svg",
+          "dark": "media/refresh-dark.svg"
+        }
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sentinelOne",
+          "title": "SentinelOne",
+          "icon": "media/s1.svg"
+        }
+      ]
+    },
     "views": {
-      "explorer": [
+      "sentinelOne": [
         {
           "id": "secretsView",
           "name": "Secrets",
-          "icon": "s1.png"
-        }
+          "icon": "media/s1.svg",
+					"contextualTitle": "Secrets Detections"
+        },
+        {
+					"id": "iacView",
+					"name": "IaC",
+					"icon": "media/s1.svg",
+					"contextualTitle": "IaC Detections"
+				}
       ]
     },
     "menus": {
       "view/title": [
         {
           "command": "new-s1-extension.scan",
-          "when": "view == secretsView",
+          "when": "view == secretsView || view == iacView",
           "group": "navigation"
         }
       ]
