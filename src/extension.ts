@@ -4,88 +4,134 @@ import * as fs from 'fs';
 import { exec } from 'child_process';
 
 let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
-let diagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
+let secretsDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
+let iacDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 
 export function activate(context: vscode.ExtensionContext) {
     const secretsProvider = new SecretsProvider();
-    vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
+    const iacProvider = new IacProvider();
 
-    // Initialize the diagnostics collection
-    diagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
+    vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
+    vscode.window.registerTreeDataProvider('iacView', iacProvider);
+
+    // Initialize the diagnostics collections
+    secretsDiagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
+    iacDiagnosticsCollection = vscode.languages.createDiagnosticCollection('iac');
 
     // Load existing results on activation
-    loadExistingResults(secretsProvider);
+    loadExistingResults(secretsProvider, iacProvider);
 
-    // Command to manually trigger the scan
-    let disposable = vscode.commands.registerCommand('new-s1-extension.scan', (fileUri: vscode.Uri | undefined) => {
-        if (!fileUri && vscode.window.activeTextEditor) {
-            fileUri = vscode.window.activeTextEditor.document.uri;
-        }
-
-        if (!fileUri) {
-            vscode.window.showErrorMessage('No file or folder selected for scanning.');
-            return;
-        }
-
-        const workspaceFolders = vscode.workspace.workspaceFolders;
-        if (!workspaceFolders || workspaceFolders.length === 0) {
-            vscode.window.showErrorMessage('No workspace folder is open.');
-            return;
-        }
-        const workspaceRoot = workspaceFolders[0].uri.fsPath;
-
-        const outputFile = path.join(workspaceRoot, '.s1', 'secrets-results.json');
-
-        if (!fs.existsSync(path.dirname(outputFile))) {
-            fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-        }
-
-        exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan secret --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
-            // if (error) {
-            //     vscode.window.showErrorMessage(`Error: ${stderr}`);
-            //     return;
-            // }
-
-            fs.readFile(outputFile, 'utf8', (err, data) => {
-                if (err) {
-                    vscode.window.showErrorMessage(`Error reading results: ${err.message}`);
-                    return;
-                }
-
-                const results = JSON.parse(data);
-                secretsProvider.refresh(results, workspaceRoot);
-                updateDiagnostics(results, workspaceRoot);
-            });
-        });
+    // Command to manually trigger the secrets scan
+    let secretsScanDisposable = vscode.commands.registerCommand('new-s1-extension.scanSecrets', (fileUri: vscode.Uri | undefined) => {
+        scan(fileUri, 'secret', secretsProvider, secretsDiagnosticsCollection);
     });
 
-    context.subscriptions.push(disposable);
+    // Command to manually trigger the IaC scan
+    let iacScanDisposable = vscode.commands.registerCommand('new-s1-extension.scanIac', (fileUri: vscode.Uri | undefined) => {
+        scan(fileUri, 'iac', iacProvider, iacDiagnosticsCollection);
+    });
 
-    // Automatically trigger the scan when a Python file is saved
+    context.subscriptions.push(secretsScanDisposable, iacScanDisposable);
+
+    // Automatically trigger the secrets scan when a Python file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
         if (document.languageId === 'python') {
-            vscode.commands.executeCommand('new-s1-extension.scan', document.uri);
+            vscode.commands.executeCommand('new-s1-extension.scanSecrets', document.uri);
         }
     });
 
-    // Handle TreeView item clicks
+    // Automatically trigger the IaC scan when a Terraform file is saved
+    vscode.workspace.onDidSaveTextDocument((document) => {
+        if (document.languageId === 'terraform') {
+            vscode.commands.executeCommand('new-s1-extension.scanIac', document.uri);
+        }
+    });
+
+    // Handle TreeView item clicks for secrets
     vscode.commands.registerCommand('new-s1-extension.openFinding', (filePath: string, line: number, finding: any) => {
+        openFileAtLine(filePath, line);
+        openFindingDetails(finding);
+    });
+
+    // Handle TreeView item clicks for IaC
+    vscode.commands.registerCommand('new-s1-extension.openIacFinding', (filePath: string, line: number, finding: any) => {
         openFileAtLine(filePath, line);
         openFindingDetails(finding);
     });
 }
 
 // Load existing results on activation
-function loadExistingResults(secretsProvider: SecretsProvider) {
+function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacProvider) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
     if (!workspaceFolders || workspaceFolders.length === 0) {
         return;
     }
 
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
-    const outputFile = path.join(workspaceRoot, '.s1', 'secrets-results.json');
 
-    if (fs.existsSync(outputFile)) {
+    // Load secrets results
+    const secretsOutputFile = path.join(workspaceRoot, '.s1', 'secret-results.json');
+    if (fs.existsSync(secretsOutputFile)) {
+        fs.readFile(secretsOutputFile, 'utf8', (err, data) => {
+            if (err) {
+                vscode.window.showErrorMessage(`Error reading secrets results: ${err.message}`);
+                return;
+            }
+
+            const results = JSON.parse(data);
+            secretsProvider.refresh(results, workspaceRoot);
+            updateDiagnostics(results, workspaceRoot, secretsDiagnosticsCollection!);
+        });
+    }
+
+    // Load IaC results
+    const iacOutputFile = path.join(workspaceRoot, '.s1', 'iac-results.json');
+    if (fs.existsSync(iacOutputFile)) {
+        fs.readFile(iacOutputFile, 'utf8', (err, data) => {
+            if (err) {
+                vscode.window.showErrorMessage(`Error reading IaC results: ${err.message}`);
+                return;
+            }
+
+            const results = JSON.parse(data);
+            iacProvider.refresh(results, workspaceRoot);
+            updateDiagnostics(results, workspaceRoot, iacDiagnosticsCollection!);
+        });
+    }
+}
+
+// Scan for secrets or IaC
+function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection) {
+    if (!fileUri && vscode.window.activeTextEditor) {
+        fileUri = vscode.window.activeTextEditor.document.uri;
+    }
+
+    if (!fileUri) {
+        vscode.window.showErrorMessage('No file or folder selected for scanning.');
+        return;
+    }
+
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    if (!workspaceFolders || workspaceFolders.length === 0) {
+        vscode.window.showErrorMessage('No workspace folder is open.');
+        return;
+    }
+    const workspaceRoot = workspaceFolders[0].uri.fsPath;
+
+    const outputFile = path.join(workspaceRoot, '.s1', `${scanType}-results.json`);
+
+    if (!fs.existsSync(path.dirname(outputFile))) {
+        fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+    }
+
+    const command = `s1-cns-cli --output-format JSON --output-file ${outputFile} scan ${scanType} --skip-path ".s1/" -d ${workspaceRoot}`;
+
+    exec(command, (error, stdout, stderr) => {
+        // if (error) {
+        //     vscode.window.showErrorMessage(`Error: ${stderr}`);
+        //     return;
+        // }
+
         fs.readFile(outputFile, 'utf8', (err, data) => {
             if (err) {
                 vscode.window.showErrorMessage(`Error reading results: ${err.message}`);
@@ -93,29 +139,31 @@ function loadExistingResults(secretsProvider: SecretsProvider) {
             }
 
             const results = JSON.parse(data);
-            secretsProvider.refresh(results, workspaceRoot);
-            updateDiagnostics(results, workspaceRoot);
+            provider.refresh(results, workspaceRoot);
+            updateDiagnostics(results, workspaceRoot, diagnosticsCollection);
         });
-    }
+    });
 }
 
 // Update diagnostics for findings
-function updateDiagnostics(results: any[], workspaceRoot: string) {
-    if (!diagnosticsCollection) {
-        diagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
-    }
-
-    // Clear existing diagnostics
+function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCollection: vscode.DiagnosticCollection) {
     diagnosticsCollection.clear();
 
     const diagnosticMap = new Map<string, vscode.Diagnostic[]>();
 
     results.forEach((result: any) => {
-        const filePath = path.join(workspaceRoot, result.filePath);
+        let resultFilePath = "";
+        if (diagnosticsCollection.name === "secrets"){
+            resultFilePath = result.filePath;
+        }
+        else {
+            resultFilePath = result.file_path;
+        }
+        const filePath = path.join(workspaceRoot, resultFilePath);
         const severity = getDiagnosticSeverity(result.severity);
         const diagnostic = new vscode.Diagnostic(
-            new vscode.Range(result.detectedSecret.primaryComponentLine - 1, 0, result.detectedSecret.primaryComponentLine - 1, 100),
-            `Secret detected: ${result.title}`,
+            new vscode.Range(result.code_start_line - 1, 0, result.code_end_line - 1, 100),
+            `Finding: ${result.title}`,
             severity
         );
 
@@ -126,7 +174,7 @@ function updateDiagnostics(results: any[], workspaceRoot: string) {
     });
 
     diagnosticMap.forEach((diags, file) => {
-        diagnosticsCollection!.set(vscode.Uri.file(file), diags);
+        diagnosticsCollection.set(vscode.Uri.file(file), diags);
     });
 }
 
@@ -198,10 +246,16 @@ function openFindingDetails(finding: any) {
 
 // Update the content of the Webview panel
 function updateWebviewPanel(panel: vscode.WebviewPanel, finding: any) {
-    const verifiedStatus = finding.isSecretVerified ? 'Verified' : 'Not Verified';
     const severityColor = getSeverityColor(finding.severity);
 
-    panel.webview.html = `
+    // Determine if this is an IaC finding
+    const isIacFinding = finding.hasOwnProperty('file_path');
+
+    // Set Title
+    const findingTitle = isIacFinding ? `Misconfiguration: ${finding.title}`: `Secret: ${finding.title}`;
+
+    // Construct the HTML content
+    let htmlContent = `
         <!DOCTYPE html>
         <html lang="en">
         <head>
@@ -230,16 +284,33 @@ function updateWebviewPanel(panel: vscode.WebviewPanel, finding: any) {
             </style>
         </head>
         <body>
-            <h1>Secret: ${finding.title}</h1>
-            <div class="detail"><strong>File Path:</strong> ${finding.filePath}</div>
+            <h1>${findingTitle}</h1>
+            <div class="detail"><strong>File Path:</strong> ${isIacFinding ? finding.file_path : finding.filePath}</div>
+    `;
+    
+    // Add verified status for secrets findings
+    if (!isIacFinding) {
+        const verifiedStatus = finding.isSecretVerified ? 'Verified' : 'Not Verified';
+        htmlContent += `
             <div class="detail"><strong>Verified:</strong> <span class="verified">${verifiedStatus}</span></div>
+        `;
+    }
+    htmlContent += `
             <div class="detail"><strong>Severity:</strong> <span style="color: ${severityColor};">${finding.severity}</span></div>
             <div class="detail"><strong>Description:</strong> ${finding.description}</div>
             <div class="detail"><strong>Impact:</strong> ${finding.impact}</div>
-            <div class="detail"><strong>Recommended Action:</strong> ${finding.recommendedAction}</div>
+            
+    `;
+
+    // Add recommended action
+    const recommendedAction = isIacFinding ? finding.recommended_action : finding.recommendedAction;
+    htmlContent += `
+            <div class="detail"><strong>Recommended Action:</strong> ${recommendedAction}</div>
         </body>
         </html>
     `;
+
+    panel.webview.html = htmlContent;
 }
 
 // Get color for severity
@@ -294,6 +365,62 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
                 result.title,
                 result.severity,
                 result.detectedSecret.primaryComponentLine,
+                filePath,
+                result
+            ));
+        });
+
+        this._onDidChangeTreeData.fire(undefined);
+    }
+
+    getTreeItem(element: FileItem | FindingItem): vscode.TreeItem {
+        return element;
+    }
+
+    getChildren(element?: FileItem | FindingItem): Thenable<(FileItem | FindingItem)[]> {
+        if (element) {
+            // Return findings for a file, ordered by severity
+            if (element instanceof FileItem) {
+                const findings = this.files.get(element.relativePath) || [];
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+                return Promise.resolve(findings);
+            }
+            return Promise.resolve([]);
+        } else {
+            // Return all files, ordered by the highest severity of their findings
+            const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
+                const highestSeverity = findings.reduce((max, finding) => {
+                    return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                }, findings[0].severity);
+                return new FileItem(relativePath, highestSeverity);
+            });
+
+            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+            return Promise.resolve(fileItems);
+        }
+    }
+}
+
+class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | undefined>();
+    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | undefined> = this._onDidChangeTreeData.event;
+
+    private files: Map<string, FindingItem[]> = new Map();
+
+    refresh(results: any[], workspaceRoot: string) {
+        this.files.clear();
+
+        results.forEach((result) => {
+            const filePath = path.join(workspaceRoot, result.file_path);
+            const relativePath = path.relative(workspaceRoot, filePath);
+
+            if (!this.files.has(relativePath)) {
+                this.files.set(relativePath, []);
+            }
+            this.files.get(relativePath)!.push(new FindingItem(
+                result.title,
+                result.severity,
+                result.code_start_line,
                 filePath,
                 result
             ));
