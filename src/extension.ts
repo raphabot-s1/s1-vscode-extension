@@ -31,14 +31,14 @@ export function activate(context: vscode.ExtensionContext) {
         const outputFile = path.join(workspaceRoot, '.s1', 'secrets-results.json');
 
         if (!fs.existsSync(path.dirname(outputFile))) {
-            fs.mkdirSync(path.dirname(outputFile)), { recursive: true };
+            fs.mkdirSync(path.dirname(outputFile), { recursive: true });
         }
 
         exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan secret --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
-            // if (error) {
-            //     vscode.window.showErrorMessage(`Error: ${stderr}`);
-            //     return;
-            // }
+            if (error) {
+                vscode.window.showErrorMessage(`Error: ${stderr}`);
+                return;
+            }
 
             fs.readFile(outputFile, 'utf8', (err, data) => {
                 if (err) {
@@ -128,6 +128,22 @@ function openFileAtLine(filePath: string, line: number) {
     });
 }
 
+// Severity levels and their corresponding icons
+const SEVERITY_ICONS = {
+    CRITICAL: '‼️',
+    HIGH: '❗️',
+    MEDIUM: '⚠️',
+    LOW: 'ℹ️'
+};
+
+// Severity levels and their corresponding order
+const SEVERITY_ORDER = {
+    CRITICAL: 0,
+    HIGH: 1,
+    MEDIUM: 2,
+    LOW: 3
+};
+
 class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
     private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | undefined>();
     readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | undefined> = this._onDidChangeTreeData.event;
@@ -161,23 +177,34 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
 
     getChildren(element?: FileItem | FindingItem): Thenable<(FileItem | FindingItem)[]> {
         if (element) {
-            // Return findings for a file
+            // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
-                return Promise.resolve(this.files.get(element.relativePath) || []);
+                const findings = this.files.get(element.relativePath) || [];
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity as keyof string]);
+                return Promise.resolve(findings);
             }
             return Promise.resolve([]);
         } else {
-            // Return all files
-            return Promise.resolve(Array.from(this.files.keys()).map(relativePath => new FileItem(relativePath)));
+            // Return all files, ordered by the highest severity of their findings
+            const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
+                const highestSeverity = findings.reduce((max, finding) => {
+                    return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                }, findings[0].severity);
+                return new FileItem(relativePath, highestSeverity);
+            });
+
+            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+            return Promise.resolve(fileItems);
         }
     }
 }
 
 class FileItem extends vscode.TreeItem {
     constructor(
-        public readonly relativePath: string
+        public readonly relativePath: string,
+        public readonly highestSeverity: string
     ) {
-        super(relativePath, vscode.TreeItemCollapsibleState.Collapsed);
+        super(`${SEVERITY_ICONS[highestSeverity]} ${relativePath}`, vscode.TreeItemCollapsibleState.Collapsed);
         this.tooltip = relativePath;
         this.iconPath = vscode.ThemeIcon.File;
     }
@@ -190,10 +217,9 @@ class FindingItem extends vscode.TreeItem {
         public readonly line: number,
         public readonly filePath: string
     ) {
-        super(label, vscode.TreeItemCollapsibleState.None);
+        super(`${SEVERITY_ICONS[severity]} ${label}`, vscode.TreeItemCollapsibleState.None);
         this.tooltip = `${this.label} - ${this.severity}`;
         this.description = `Line ${line}`;
-        this.iconPath = new vscode.ThemeIcon('warning');
         this.command = {
             command: 'new-s1-extension.openFinding',
             title: 'Open Finding',
