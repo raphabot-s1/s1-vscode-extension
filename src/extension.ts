@@ -3,6 +3,8 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { exec } from 'child_process';
 
+let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
+
 export function activate(context: vscode.ExtensionContext) {
     const secretsProvider = new SecretsProvider();
     vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
@@ -133,23 +135,59 @@ function getDiagnosticSeverity(severity: string): vscode.DiagnosticSeverity {
     }
 }
 
-// Open file and navigate to line
+// Open file and navigate to line in the current editor group
 function openFileAtLine(filePath: string, line: number) {
     const uri = vscode.Uri.file(filePath);
-    vscode.workspace.openTextDocument(uri).then((document) => {
-        vscode.window.showTextDocument(document, { preserveFocus: true });
-    });
+
+    // Check if the file is already open
+    const existingEditor = vscode.window.visibleTextEditors.find(editor => editor.document.uri.fsPath === uri.fsPath);
+
+    if (existingEditor) {
+        // If the file is already open, switch to it
+        vscode.window.showTextDocument(existingEditor.document, { viewColumn: existingEditor.viewColumn });
+    } else {
+        // If the file is not open, open it in the current editor group
+        vscode.workspace.openTextDocument(uri).then((document) => {
+            vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Active });
+        });
+    }
+
+    // Move the cursor to the line
+    const editor = vscode.window.activeTextEditor;
+    if (editor) {
+        const position = new vscode.Position(line - 1, 0);
+        editor.selection = new vscode.Selection(position, position);
+        editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+    }
 }
 
-// Open finding details in a new tab
+// Open finding details in a new editor group or update an existing one
 function openFindingDetails(finding: any) {
-    const panel = vscode.window.createWebviewPanel(
-        'findingDetails',
-        `Finding: ${finding.title}`,
-        vscode.ViewColumn.Beside,
-        {}
-    );
+    if (activeWebviewPanel) {
+        // If the Webview panel is already open, update its content
+        updateWebviewPanel(activeWebviewPanel, finding);
+        activeWebviewPanel.reveal(vscode.ViewColumn.Beside); // Bring the panel into focus
+    } else {
+        // If the Webview panel is not open, create a new one
+        activeWebviewPanel = vscode.window.createWebviewPanel(
+            'findingDetails',
+            `Finding: ${finding.title}`,
+            vscode.ViewColumn.Beside, // Open in a new editor group beside the current one
+            {}
+        );
 
+        // Update the Webview panel content
+        updateWebviewPanel(activeWebviewPanel, finding);
+
+        // Handle panel disposal
+        activeWebviewPanel.onDidDispose(() => {
+            activeWebviewPanel = undefined;
+        });
+    }
+}
+
+// Update the content of the Webview panel
+function updateWebviewPanel(panel: vscode.WebviewPanel, finding: any) {
     const verifiedStatus = finding.isSecretVerified ? 'Verified' : 'Not Verified';
     const severityColor = getSeverityColor(finding.severity);
 
