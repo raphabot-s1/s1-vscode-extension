@@ -31,7 +31,7 @@ export function activate(context: vscode.ExtensionContext) {
         const outputFile = path.join(workspaceRoot, '.s1', 'secrets-results.json');
 
         if (!fs.existsSync(path.dirname(outputFile))) {
-            fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+            fs.mkdirSync(path.dirname(outputFile)), { recursive: true };
         }
 
         exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan secret --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
@@ -63,8 +63,9 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
     // Handle TreeView item clicks
-    vscode.commands.registerCommand('new-s1-extension.openFinding', (filePath: string, line: number) => {
+    vscode.commands.registerCommand('new-s1-extension.openFinding', (filePath: string, line: number, finding: any) => {
         openFileAtLine(filePath, line);
+        openFindingDetails(finding);
     });
 }
 
@@ -99,10 +100,11 @@ function updateDiagnostics(results: any[], workspaceRoot: string) {
 
     results.forEach((result: any) => {
         const filePath = path.join(workspaceRoot, result.filePath);
+        const severity = getDiagnosticSeverity(result.severity);
         const diagnostic = new vscode.Diagnostic(
             new vscode.Range(result.detectedSecret.primaryComponentLine - 1, 0, result.detectedSecret.primaryComponentLine - 1, 100),
             `Secret detected: ${result.title}`,
-            vscode.DiagnosticSeverity.Warning
+            severity
         );
 
         if (!diagnosticMap.has(filePath)) {
@@ -116,16 +118,96 @@ function updateDiagnostics(results: any[], workspaceRoot: string) {
     });
 }
 
+// Map severity to DiagnosticSeverity
+function getDiagnosticSeverity(severity: string): vscode.DiagnosticSeverity {
+    switch (severity) {
+        case 'CRITICAL':
+        case 'HIGH':
+            return vscode.DiagnosticSeverity.Error;
+        case 'MEDIUM':
+            return vscode.DiagnosticSeverity.Warning;
+        case 'LOW':
+            return vscode.DiagnosticSeverity.Information;
+        default:
+            return vscode.DiagnosticSeverity.Warning;
+    }
+}
+
 // Open file and navigate to line
 function openFileAtLine(filePath: string, line: number) {
     const uri = vscode.Uri.file(filePath);
     vscode.workspace.openTextDocument(uri).then((document) => {
-        vscode.window.showTextDocument(document).then((editor) => {
-            const position = new vscode.Position(line - 1, 0);
-            editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
-            editor.selection = new vscode.Selection(position, position);
-        });
+        vscode.window.showTextDocument(document, { preserveFocus: true });
     });
+}
+
+// Open finding details in a new tab
+function openFindingDetails(finding: any) {
+    const panel = vscode.window.createWebviewPanel(
+        'findingDetails',
+        `Finding: ${finding.title}`,
+        vscode.ViewColumn.Beside,
+        {}
+    );
+
+    const verifiedStatus = finding.isSecretVerified ? 'Verified' : 'Not Verified';
+    const severityColor = getSeverityColor(finding.severity);
+
+    panel.webview.html = `
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Finding Details</title>
+            <style>
+                body {
+                    font-family: Arial, sans-serif;
+                    padding: 20px;
+                    background-color: #1e1e1e;
+                    color: #ffffff;
+                }
+                h1 {
+                    margin-bottom: 20px;
+                }
+                .detail {
+                    margin-bottom: 15px;
+                }
+                .detail strong {
+                    color: #569cd6;
+                }
+                .verified {
+                    color: ${finding.isSecretVerified ? '#f44336' : '#4caf50' };
+                }
+            </style>
+        </head>
+        <body>
+            <h1>Secret: ${finding.title}</h1>
+            <div class="detail"><strong>File Path:</strong> ${finding.filePath}</div>
+            <div class="detail"><strong>Verified:</strong> <span class="verified">${verifiedStatus}</span></div>
+            <div class="detail"><strong>Severity:</strong> <span style="color: ${severityColor};">${finding.severity}</span></div>
+            <div class="detail"><strong>Description:</strong> ${finding.description}</div>
+            <div class="detail"><strong>Impact:</strong> ${finding.impact}</div>
+            <div class="detail"><strong>Recommended Action:</strong> ${finding.recommendedAction}</div>
+        </body>
+        </html>
+    `;
+}
+
+// Get color for severity
+function getSeverityColor(severity: string): string {
+    switch (severity) {
+        case 'CRITICAL':
+            return '#ff4444';
+        case 'HIGH':
+            return '#ff6666';
+        case 'MEDIUM':
+            return '#ffcc00';
+        case 'LOW':
+            return '#66cc66';
+        default:
+            return '#ffffff';
+    }
 }
 
 // Severity levels and their corresponding icons
@@ -164,7 +246,8 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
                 result.title,
                 result.severity,
                 result.detectedSecret.primaryComponentLine,
-                filePath
+                filePath,
+                result
             ));
         });
 
@@ -180,7 +263,7 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
                 const findings = this.files.get(element.relativePath) || [];
-                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity as keyof string]);
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
                 return Promise.resolve(findings);
             }
             return Promise.resolve([]);
@@ -215,7 +298,8 @@ class FindingItem extends vscode.TreeItem {
         public readonly label: string,
         public readonly severity: string,
         public readonly line: number,
-        public readonly filePath: string
+        public readonly filePath: string,
+        public readonly finding: any
     ) {
         super(`${SEVERITY_ICONS[severity]} ${label}`, vscode.TreeItemCollapsibleState.None);
         this.tooltip = `${this.label} - ${this.severity}`;
@@ -223,7 +307,7 @@ class FindingItem extends vscode.TreeItem {
         this.command = {
             command: 'new-s1-extension.openFinding',
             title: 'Open Finding',
-            arguments: [filePath, line]
+            arguments: [filePath, line, finding]
         };
     }
 }
