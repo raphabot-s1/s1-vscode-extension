@@ -48,15 +48,25 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
     // Handle TreeView item clicks for secrets
-    vscode.commands.registerCommand('new-s1-extension.openFinding', (filePath: string, line: number, finding: any) => {
-        openFileAtLine(filePath, line);
-        openFindingDetails(finding);
+    vscode.commands.registerCommand('new-s1-extension.openFinding', async (filePath: string, line: number, finding: any) => {
+        try {
+            // Ensure the file is opened and the cursor is moved before opening the Webview panel
+            await openFileAtLine(filePath, line);
+            openFindingDetails(finding);
+        } catch (error) {
+            vscode.window.showErrorMessage(`Failed to open file: ${error.message}`);
+        }
     });
 
     // Handle TreeView item clicks for IaC
-    vscode.commands.registerCommand('new-s1-extension.openIacFinding', (filePath: string, line: number, finding: any) => {
-        openFileAtLine(filePath, line);
-        openFindingDetails(finding);
+    vscode.commands.registerCommand('new-s1-extension.openIacFinding', async (filePath: string, line: number, finding: any) => {
+        try {
+            // Ensure the file is opened and the cursor is moved before opening the Webview panel
+            await openFileAtLine(filePath, line);
+            openFindingDetails(finding);
+        } catch (error) {
+            vscode.window.showErrorMessage(`Failed to open file: ${error.message}`);
+        }
     });
 }
 
@@ -194,40 +204,50 @@ function getDiagnosticSeverity(severity: string): vscode.DiagnosticSeverity {
 }
 
 // Open file and navigate to line in the correct tab group
-function openFileAtLine(filePath: string, line: number) {
-    const uri = vscode.Uri.file(filePath);
+function openFileAtLine(filePath: string, line: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const uri = vscode.Uri.file(filePath);
 
-    // Iterate over all tab groups to find the file
-    for (const tabGroup of vscode.window.tabGroups.all) {
-        for (const tab of tabGroup.tabs) {
-            if (tab.input instanceof vscode.TabInputText) {
-                if (tab.input.uri.fsPath === uri.fsPath) {
-                    // If the file is already open in this tab group, switch to it
-                    vscode.window.showTextDocument(tab.input.uri, {
-                        viewColumn: tabGroup.viewColumn, // Open in the correct tab group
-                        preserveFocus: true // Keep focus on the current editor
-                    }).then((editor) => {
-                        // Move the cursor to the line
-                        const position = new vscode.Position(line - 1, 0);
-                        editor.selection = new vscode.Selection(position, position);
-                        editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
-                    });
-                    return; // Exit the function after switching to the file
+        // Iterate over all tab groups to find the file
+        for (const tabGroup of vscode.window.tabGroups.all) {
+            for (const tab of tabGroup.tabs) {
+                if (tab.input instanceof vscode.TabInputText) {
+                    if (tab.input.uri.fsPath === uri.fsPath) {
+                        // If the file is already open in this tab group, switch to it
+                        vscode.window.showTextDocument(tab.input.uri, {
+                            viewColumn: tabGroup.viewColumn, // Open in the correct tab group
+                            preserveFocus: true // Keep focus on the current editor
+                        }).then((editor) => {
+                            // Move the cursor to the line
+                            const position = new vscode.Position(line - 1, 0);
+                            editor.selection = new vscode.Selection(position, position);
+                            editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+                            resolve(); // Resolve the promise after the file is opened and the cursor is moved
+                        }, (error) => {
+                            reject(error); // Reject the promise if there's an error
+                        });
+                        return; // Exit the function after switching to the file
+                    }
                 }
             }
         }
-    }
 
-    // If the file is not open in any tab group, open it in the current tab group
-    vscode.workspace.openTextDocument(uri).then((document) => {
-        vscode.window.showTextDocument(document, {
-            viewColumn: vscode.ViewColumn.Active, // Open in the current tab group
-            preserveFocus: true // Keep focus on the current editor
-        }).then((editor) => {
-            // Move the cursor to the line
-            const position = new vscode.Position(line - 1, 0);
-            editor.selection = new vscode.Selection(position, position);
-            editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+        // If the file is not open in any tab group, open it in the current tab group
+        vscode.workspace.openTextDocument(uri).then((document) => {
+            vscode.window.showTextDocument(document, {
+                viewColumn: vscode.ViewColumn.Active, // Open in the current tab group
+                preserveFocus: true // Keep focus on the current editor
+            }).then((editor) => {
+                // Move the cursor to the line
+                const position = new vscode.Position(line - 1, 0);
+                editor.selection = new vscode.Selection(position, position);
+                editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+                resolve(); // Resolve the promise after the file is opened and the cursor is moved
+            }, (error) => {
+                reject(error); // Reject the promise if there's an error
+            });
+        }, (error) => {
+            reject(error); // Reject the promise if there's an error
         });
     });
 }
