@@ -11,14 +11,16 @@
   ],
   "activationEvents": [
     "onCommand:sentinelone-extension.scan",
-    "onLanguage:python"
+    "onLanguage:python",
+    "onLanguage:terraform",
+    "onLanguage:javascript"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "sentinelone-extension.scanSecrets",
-        "title": "Scan for Secrets",
+        "title": "SentinelOne: Scan for Secrets",
         "icon": {
           "light": "media/refresh-light.svg",
           "dark": "media/refresh-dark.svg"
@@ -26,7 +28,7 @@
       },
       {
         "command": "sentinelone-extension.scanIac",
-        "title": "Scan for IaC Misconfigurations",
+        "title": "SentinelOne: Scan for IaC Misconfigurations",
         "icon": {
           "light": "media/refresh-light.svg",
           "dark": "media/refresh-dark.svg"

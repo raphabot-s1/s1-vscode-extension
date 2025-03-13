@@ -33,9 +33,10 @@ export function activate(context: vscode.ExtensionContext) {
 
     context.subscriptions.push(secretsScanDisposable, iacScanDisposable);
 
-    // Automatically trigger the secrets scan when a Python file is saved
+    // Automatically trigger the secrets scan when a Python or JavaScript file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
-        if (document.languageId === 'python') {
+        const languages = ['python', 'javascript'];
+        if (languages.includes(document.languageId)) {
             vscode.commands.executeCommand('sentinelone-extension.scanSecrets', document.uri);
         }
     });
@@ -166,18 +167,26 @@ function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCol
     const diagnosticMap = new Map<string, vscode.Diagnostic[]>();
 
     results.forEach((result: any) => {
-        let resultFilePath = "";
+        let resultFilePath, leadingMessage = "";
+        let startLine, endLine = 0;
         if (diagnosticsCollection.name === "secrets"){
             resultFilePath = result.filePath;
+            startLine = result.detectedSecret.primaryComponentLine;
+            endLine = startLine + 1;
+            leadingMessage = "[S1] Secret";
         }
+        // IaC
         else {
             resultFilePath = result.file_path;
+            startLine = result.code_start_line;
+            endLine = result.code_end_line;
+            leadingMessage = "[S1] IaC Misconfiguration";
         }
         const filePath = path.join(workspaceRoot, resultFilePath);
         const severity = getDiagnosticSeverity(result.severity);
         const diagnostic = new vscode.Diagnostic(
-            new vscode.Range(result.code_start_line - 1, 0, result.code_end_line - 1, 100),
-            `Finding: ${result.title}`,
+            new vscode.Range(startLine - 1, 0, endLine - 1, 100),
+            `${leadingMessage}: ${result.title}`,
             severity
         );
 
