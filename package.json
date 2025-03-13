@@ -1,8 +1,8 @@
 {
-  "name": "new-s1-extension",
-  "displayName": "new-s1-extension",
+  "name": "sentinelone-extension",
+  "displayName": "SentinelOne Extension",
   "description": "",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "engines": {
     "vscode": "^1.98.0"
   },
@@ -10,14 +10,14 @@
     "Other"
   ],
   "activationEvents": [
-    "onCommand:new-s1-extension.scan",
+    "onCommand:sentinelone-extension.scan",
     "onLanguage:python"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
-        "command": "new-s1-extension.scanSecrets",
+        "command": "sentinelone-extension.scanSecrets",
         "title": "Scan for Secrets",
         "icon": {
           "light": "media/refresh-light.svg",
@@ -25,7 +25,7 @@
         }
       },
       {
-        "command": "new-s1-extension.scanIac",
+        "command": "sentinelone-extension.scanIac",
         "title": "Scan for IaC Misconfigurations",
         "icon": {
           "light": "media/refresh-light.svg",
@@ -61,12 +61,12 @@
     "menus": {
       "view/title": [
         {
-          "command": "new-s1-extension.scanSecrets",
+          "command": "sentinelone-extension.scanSecrets",
           "when": "view == secretsView",
           "group": "navigation"
         },
         {
-          "command": "new-s1-extension.scanIac",
+          "command": "sentinelone-extension.scanIac",
           "when": "view == iacView",
           "group": "navigation"
         }

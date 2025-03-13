@@ -22,12 +22,12 @@ export function activate(context: vscode.ExtensionContext) {
     loadExistingResults(secretsProvider, iacProvider);
 
     // Command to manually trigger the secrets scan
-    let secretsScanDisposable = vscode.commands.registerCommand('new-s1-extension.scanSecrets', (fileUri: vscode.Uri | undefined) => {
+    let secretsScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanSecrets', (fileUri: vscode.Uri | undefined) => {
         scan(fileUri, 'secret', secretsProvider, secretsDiagnosticsCollection);
     });
 
     // Command to manually trigger the IaC scan
-    let iacScanDisposable = vscode.commands.registerCommand('new-s1-extension.scanIac', (fileUri: vscode.Uri | undefined) => {
+    let iacScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanIac', (fileUri: vscode.Uri | undefined) => {
         scan(fileUri, 'iac', iacProvider, iacDiagnosticsCollection);
     });
 
@@ -36,19 +36,19 @@ export function activate(context: vscode.ExtensionContext) {
     // Automatically trigger the secrets scan when a Python file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
         if (document.languageId === 'python') {
-            vscode.commands.executeCommand('new-s1-extension.scanSecrets', document.uri);
+            vscode.commands.executeCommand('sentinelone-extension.scanSecrets', document.uri);
         }
     });
 
     // Automatically trigger the IaC scan when a Terraform file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
         if (document.languageId === 'terraform') {
-            vscode.commands.executeCommand('new-s1-extension.scanIac', document.uri);
+            vscode.commands.executeCommand('sentinelone-extension.scanIac', document.uri);
         }
     });
 
     // Handle TreeView item clicks for secrets
-    vscode.commands.registerCommand('new-s1-extension.openFinding', async (filePath: string, line: number, finding: any) => {
+    vscode.commands.registerCommand('sentinelone-extension.openFinding', async (filePath: string, line: number, finding: any) => {
         try {
             // Ensure the file is opened and the cursor is moved before opening the Webview panel
             await openFileAtLine(filePath, line);
@@ -59,7 +59,7 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
     // Handle TreeView item clicks for IaC
-    vscode.commands.registerCommand('new-s1-extension.openIacFinding', async (filePath: string, line: number, finding: any) => {
+    vscode.commands.registerCommand('sentinelone-extension.openIacFinding', async (filePath: string, line: number, finding: any) => {
         try {
             // Ensure the file is opened and the cursor is moved before opening the Webview panel
             await openFileAtLine(filePath, line);
@@ -517,7 +517,7 @@ class FindingItem extends vscode.TreeItem {
         this.tooltip = `${this.label} - ${this.severity}`;
         this.description = `Line ${line}`;
         this.command = {
-            command: 'new-s1-extension.openFinding',
+            command: 'sentinelone-extension.openFinding',
             title: 'Open Finding',
             arguments: [filePath, line, finding]
         };

@@ -1,6 +1,6 @@
-# new-s1-extension README
+# sentinelone-extension README
 
-This is the README for your extension "new-s1-extension". After writing up a brief description, we recommend including the following sections.
+This is the README for your extension "sentinelone-extension". After writing up a brief description, we recommend including the following sections.
 
 ## Features
 
