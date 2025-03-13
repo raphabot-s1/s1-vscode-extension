@@ -93,6 +93,9 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
             secretsProvider.refresh(results, workspaceRoot);
             updateDiagnostics(results, workspaceRoot, secretsDiagnosticsCollection!);
         });
+    } else {
+        // Show a message in the TreeView if no secrets results are found
+        secretsProvider.setPlaceholderMessage('Run a secrets scan to see results.');
     }
 
     // Load IaC results
@@ -108,11 +111,14 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
             iacProvider.refresh(results, workspaceRoot);
             updateDiagnostics(results, workspaceRoot, iacDiagnosticsCollection!);
         });
+    } else {
+        // Show a message in the TreeView if no IaC results are found
+        iacProvider.setPlaceholderMessage('Run an IaC scan to see results.');
     }
 }
 
 // Scan for secrets or IaC
-function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
+function scan(fileUri: vscode.Uri | undefined, scanType: 'secrets' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection) {
     if (!fileUri && vscode.window.activeTextEditor) {
         fileUri = vscode.window.activeTextEditor.document.uri;
     }
@@ -135,9 +141,13 @@ function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provi
         fs.mkdirSync(path.dirname(outputFile), { recursive: true });
     }
 
-    const command = `s1-cns-cli --output-format JSON --output-file ${outputFile} scan ${scanType} --skip-path ".s1/" -d ${workspaceRoot}`;
+    // Set scan in progress
+    provider.setScanInProgress(true);
 
-    exec(command, (error, stdout, stderr) => {
+    exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan ${scanType} --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
+        // Clear scan in progress
+        provider.setScanInProgress(false);
+
         // if (error) {
         //     vscode.window.showErrorMessage(`Error: ${stderr}`);
         //     return;
@@ -391,14 +401,17 @@ const SEVERITY_ORDER = {
     LOW: 3
 };
 
-class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | undefined>();
-    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | undefined> = this._onDidChangeTreeData.event;
+class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem | PlaceholderItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined>();
+    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | PlaceholderItem | undefined> = this._onDidChangeTreeData.event;
 
     private files: Map<string, FindingItem[]> = new Map();
+    private placeholderMessage: string | undefined = undefined;
+    private scanInProgress: boolean = false; // Track whether a scan is in progress
 
     refresh(results: any[], workspaceRoot: string) {
         this.files.clear();
+        this.placeholderMessage = undefined; // Clear the placeholder message when results are loaded
 
         results.forEach((result) => {
             const filePath = path.join(workspaceRoot, result.filePath);
@@ -419,42 +432,67 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
         this._onDidChangeTreeData.fire(undefined);
     }
 
-    getTreeItem(element: FileItem | FindingItem): vscode.TreeItem {
+    setPlaceholderMessage(message: string) {
+        this.placeholderMessage = message;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    setScanInProgress(inProgress: boolean) {
+        this.scanInProgress = inProgress;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    getTreeItem(element: FileItem | FindingItem | PlaceholderItem): vscode.TreeItem {
         return element;
     }
 
-    getChildren(element?: FileItem | FindingItem): Thenable<(FileItem | FindingItem)[]> {
+    getChildren(element?: FileItem | FindingItem | PlaceholderItem): Thenable<(FileItem | FindingItem | PlaceholderItem)[]> {
         if (element) {
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
                 const findings = this.files.get(element.relativePath) || [];
-                findings.sort((a, b) => SEVERITY_ORDER[a.severity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.severity as keyof typeof SEVERITY_ORDER]);
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
                 return Promise.resolve(findings);
             }
             return Promise.resolve([]);
         } else {
-            // Return all files, ordered by the highest severity of their findings
-            const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
-                const highestSeverity = findings.reduce((max, finding) => {
-                    return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
-                }, findings[0].severity);
-                return new FileItem(relativePath, highestSeverity);
-            });
+            // Show the scan in progress message if a scan is running
+            if (this.scanInProgress) {
+                return Promise.resolve([new PlaceholderItem('Scan in progress...')]);
+            }
 
-            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
-            return Promise.resolve(fileItems);
+            // Return all files, ordered by the highest severity of their findings
+            if (this.files.size > 0) {
+                const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
+                    const highestSeverity = findings.reduce((max, finding) => {
+                        return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                    }, findings[0].severity);
+                    return new FileItem(relativePath, highestSeverity);
+                });
+
+                fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+                return Promise.resolve(fileItems);
+            } else if (this.placeholderMessage) {
+                // Show the placeholder message if no results are found
+                return Promise.resolve([new PlaceholderItem(this.placeholderMessage)]);
+            } else {
+                return Promise.resolve([]);
+            }
         }
     }
 }
 
-class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
-    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | undefined>();
-    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | undefined> = this._onDidChangeTreeData.event;
+class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem | PlaceholderItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined>();
+    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | PlaceholderItem | undefined> = this._onDidChangeTreeData.event;
 
     private files: Map<string, FindingItem[]> = new Map();
+    private placeholderMessage: string | undefined = undefined;
+    private scanInProgress: boolean = false; // Track whether a scan is in progress
 
     refresh(results: any[], workspaceRoot: string) {
         this.files.clear();
+        this.placeholderMessage = undefined; // Clear the placeholder message when results are loaded
 
         results.forEach((result) => {
             const filePath = path.join(workspaceRoot, result.file_path);
@@ -475,11 +513,21 @@ class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
         this._onDidChangeTreeData.fire(undefined);
     }
 
-    getTreeItem(element: FileItem | FindingItem): vscode.TreeItem {
+    setPlaceholderMessage(message: string) {
+        this.placeholderMessage = message;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    setScanInProgress(inProgress: boolean) {
+        this.scanInProgress = inProgress;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    getTreeItem(element: FileItem | FindingItem | PlaceholderItem): vscode.TreeItem {
         return element;
     }
 
-    getChildren(element?: FileItem | FindingItem): Thenable<(FileItem | FindingItem)[]> {
+    getChildren(element?: FileItem | FindingItem | PlaceholderItem): Thenable<(FileItem | FindingItem | PlaceholderItem)[]> {
         if (element) {
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
@@ -489,17 +537,37 @@ class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
             }
             return Promise.resolve([]);
         } else {
-            // Return all files, ordered by the highest severity of their findings
-            const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
-                const highestSeverity = findings.reduce((max, finding) => {
-                    return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
-                }, findings[0].severity);
-                return new FileItem(relativePath, highestSeverity);
-            });
+            // Show the scan in progress message if a scan is running
+            if (this.scanInProgress) {
+                return Promise.resolve([new PlaceholderItem('Scan in progress...')]);
+            }
 
-            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
-            return Promise.resolve(fileItems);
+            // Return all files, ordered by the highest severity of their findings
+            if (this.files.size > 0) {
+                const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
+                    const highestSeverity = findings.reduce((max, finding) => {
+                        return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
+                    }, findings[0].severity);
+                    return new FileItem(relativePath, highestSeverity);
+                });
+
+                fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
+                return Promise.resolve(fileItems);
+            } else if (this.placeholderMessage) {
+                // Show the placeholder message if no results are found
+                return Promise.resolve([new PlaceholderItem(this.placeholderMessage)]);
+            } else {
+                return Promise.resolve([]);
+            }
         }
+    }
+}
+
+class PlaceholderItem extends vscode.TreeItem {
+    constructor(message: string) {
+        super(message, vscode.TreeItemCollapsibleState.None);
+        this.tooltip = message;
+        this.iconPath = new vscode.ThemeIcon('info');
     }
 }
 
