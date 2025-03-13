@@ -53,7 +53,7 @@ export function activate(context: vscode.ExtensionContext) {
             // Ensure the file is opened and the cursor is moved before opening the Webview panel
             await openFileAtLine(filePath, line);
             openFindingDetails(finding);
-        } catch (error) {
+        } catch (error: any) {
             vscode.window.showErrorMessage(`Failed to open file: ${error.message}`);
         }
     });
@@ -64,7 +64,7 @@ export function activate(context: vscode.ExtensionContext) {
             // Ensure the file is opened and the cursor is moved before opening the Webview panel
             await openFileAtLine(filePath, line);
             openFindingDetails(finding);
-        } catch (error) {
+        } catch (error: any) {
             vscode.window.showErrorMessage(`Failed to open file: ${error.message}`);
         }
     });
@@ -111,7 +111,7 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
 }
 
 // Scan for secrets or IaC
-function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection) {
+function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
     if (!fileUri && vscode.window.activeTextEditor) {
         fileUri = vscode.window.activeTextEditor.document.uri;
     }
@@ -156,7 +156,11 @@ function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provi
 }
 
 // Update diagnostics for findings
-function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCollection: vscode.DiagnosticCollection) {
+function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
+    if (!diagnosticsCollection) {
+        vscode.window.showErrorMessage('There was an error updating the Diagnostics.');
+        return;
+    }
     diagnosticsCollection.clear();
 
     const diagnosticMap = new Map<string, vscode.Diagnostic[]>();
@@ -223,7 +227,7 @@ function openFileAtLine(filePath: string, line: number): Promise<void> {
                             editor.selection = new vscode.Selection(position, position);
                             editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
                             resolve(); // Resolve the promise after the file is opened and the cursor is moved
-                        }, (error) => {
+                        }, (error: Error) => {
                             reject(error); // Reject the promise if there's an error
                         });
                         return; // Exit the function after switching to the file
@@ -243,7 +247,7 @@ function openFileAtLine(filePath: string, line: number): Promise<void> {
                 editor.selection = new vscode.Selection(position, position);
                 editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
                 resolve(); // Resolve the promise after the file is opened and the cursor is moved
-            }, (error) => {
+            }, (error: Error) => {
                 reject(error); // Reject the promise if there's an error
             });
         }, (error) => {
@@ -415,7 +419,7 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
                 const findings = this.files.get(element.relativePath) || [];
-                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.severity as keyof typeof SEVERITY_ORDER]);
                 return Promise.resolve(findings);
             }
             return Promise.resolve([]);
@@ -423,12 +427,12 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem>
             // Return all files, ordered by the highest severity of their findings
             const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
                 const highestSeverity = findings.reduce((max, finding) => {
-                    return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                    return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
                 }, findings[0].severity);
                 return new FileItem(relativePath, highestSeverity);
             });
 
-            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
             return Promise.resolve(fileItems);
         }
     }
@@ -471,7 +475,7 @@ class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
                 const findings = this.files.get(element.relativePath) || [];
-                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.severity as keyof typeof SEVERITY_ORDER]);
                 return Promise.resolve(findings);
             }
             return Promise.resolve([]);
@@ -479,12 +483,12 @@ class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem> {
             // Return all files, ordered by the highest severity of their findings
             const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
                 const highestSeverity = findings.reduce((max, finding) => {
-                    return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                    return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
                 }, findings[0].severity);
                 return new FileItem(relativePath, highestSeverity);
             });
 
-            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+            fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
             return Promise.resolve(fileItems);
         }
     }
@@ -495,7 +499,7 @@ class FileItem extends vscode.TreeItem {
         public readonly relativePath: string,
         public readonly highestSeverity: string
     ) {
-        super(`${SEVERITY_ICONS[highestSeverity]} ${relativePath}`, vscode.TreeItemCollapsibleState.Collapsed);
+        super(`${SEVERITY_ICONS[highestSeverity as keyof typeof SEVERITY_ICONS]} ${relativePath}`, vscode.TreeItemCollapsibleState.Collapsed);
         this.tooltip = relativePath;
         this.iconPath = vscode.ThemeIcon.File;
     }
@@ -509,7 +513,7 @@ class FindingItem extends vscode.TreeItem {
         public readonly filePath: string,
         public readonly finding: any
     ) {
-        super(`${SEVERITY_ICONS[severity]} ${label}`, vscode.TreeItemCollapsibleState.None);
+        super(`${SEVERITY_ICONS[severity as keyof typeof SEVERITY_ICONS]} ${label}`, vscode.TreeItemCollapsibleState.None);
         this.tooltip = `${this.label} - ${this.severity}`;
         this.description = `Line ${line}`;
         this.command = {
