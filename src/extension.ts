@@ -118,7 +118,7 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
 }
 
 // Scan for secrets or IaC
-function scan(fileUri: vscode.Uri | undefined, scanType: 'secrets' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection) {
+function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
     if (!fileUri && vscode.window.activeTextEditor) {
         fileUri = vscode.window.activeTextEditor.document.uri;
     }
@@ -451,7 +451,7 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem 
             // Return findings for a file, ordered by severity
             if (element instanceof FileItem) {
                 const findings = this.files.get(element.relativePath) || [];
-                findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.severity as keyof typeof SEVERITY_ORDER]);
                 return Promise.resolve(findings);
             }
             return Promise.resolve([]);
@@ -465,12 +465,12 @@ class SecretsProvider implements vscode.TreeDataProvider<FileItem | FindingItem 
             if (this.files.size > 0) {
                 const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
                     const highestSeverity = findings.reduce((max, finding) => {
-                        return SEVERITY_ORDER[finding.severity] < SEVERITY_ORDER[max] ? finding.severity : max;
+                        return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
                     }, findings[0].severity);
                     return new FileItem(relativePath, highestSeverity);
                 });
 
-                fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity] - SEVERITY_ORDER[b.highestSeverity]);
+                fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
                 return Promise.resolve(fileItems);
             } else if (this.placeholderMessage) {
                 // Show the placeholder message if no results are found
