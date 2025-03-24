@@ -2,7 +2,7 @@
   "name": "sentinelone-extension",
   "displayName": "SentinelOne Extension",
   "description": "",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "engines": {
     "vscode": "^1.98.0"
   },
@@ -12,8 +12,19 @@
   "activationEvents": [
     "onCommand:sentinelone-extension.scan",
     "onLanguage:python",
+    "onLanguage:javascript",
+    "onLanguage:php",
+    "onLanguage:xml",
+    "onLanguage:typescript",
+    "onLanguage:java",
+    "onLanguage:ruby",
+    "onLanguage:go",
+    "onLanguage:csharp",
+    "onLanguage:plaintext",
     "onLanguage:terraform",
-    "onLanguage:javascript"
+    "onLanguage:json",
+    "onLanguage:yaml",
+    "onLanguage:bicep"
   ],
   "main": "./out/extension.js",
   "contributes": {

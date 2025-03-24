@@ -7,6 +7,9 @@ let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
 let secretsDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 let iacDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 
+const SUPPORTED_SECRET_LANGUAGES = ['python', 'javascript', 'php', 'xml', 'typescript', 'java', 'ruby', 'go', 'csharp', 'plaintext'];
+const SUPPORTED_IAC_LANGUAGES = ['terraform', 'yaml', 'json', 'bicep'];
+
 export function activate(context: vscode.ExtensionContext) {
     const secretsProvider = new SecretsProvider();
     const iacProvider = new IacProvider();
@@ -35,15 +38,14 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Automatically trigger the secrets scan when a Python or JavaScript file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
-        const languages = ['python', 'javascript'];
-        if (languages.includes(document.languageId)) {
+        if (SUPPORTED_SECRET_LANGUAGES.includes(document.languageId)) {
             vscode.commands.executeCommand('sentinelone-extension.scanSecrets', document.uri);
         }
     });
 
     // Automatically trigger the IaC scan when a Terraform file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
-        if (document.languageId === 'terraform') {
+        if (SUPPORTED_IAC_LANGUAGES.includes(document.languageId)) {
             vscode.commands.executeCommand('sentinelone-extension.scanIac', document.uri);
         }
     });
