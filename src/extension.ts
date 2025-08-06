@@ -1,7 +1,30 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as fsPromises from 'fs/promises';
 import { exec } from 'child_process';
+
+// Helper functions for storage path management
+function getStoragePath(workspaceFolder: string, scanType: 'secret' | 'iac' | 'vuln'): string {
+    // Create a hash of the workspace path to ensure unique storage per workspace
+    const workspaceHash = Buffer.from(workspaceFolder).toString('base64').replace(/[/+=]/g, '_');
+    
+    // Use the extension's storage path
+    const storagePath = path.join(
+        extensionContext.storageUri!.fsPath,
+        'scan-results',
+        workspaceHash
+    );
+    
+    // Create the directory if it doesn't exist
+    if (!fs.existsSync(storagePath)) {
+        fs.mkdirSync(storagePath, { recursive: true });
+    }
+    
+    return path.join(storagePath, `${scanType}-results.json`);
+}
+
+
 
 let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
 let secretsDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
@@ -12,22 +35,26 @@ const SUPPORTED_SECRET_LANGUAGES = ['python', 'javascript', 'php', 'xml', 'types
 const SUPPORTED_IAC_LANGUAGES = ['terraform', 'yaml', 'json', 'bicep'];
 const SUPPORTED_VULN_LANGUAGES = ['python', 'javascript', 'typescript', 'java', 'ruby', 'go', 'php'];
 
+// Global variable to store the extension context for accessing storage paths
+let extensionContext: vscode.ExtensionContext;
+
 export function activate(context: vscode.ExtensionContext) {
+    // Store the extension context for later use
+    extensionContext = context;
     const secretsProvider = new SecretsProvider();
     const iacProvider = new IacProvider();
     const vulnProvider = new VulnProvider();
-
     vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
     vscode.window.registerTreeDataProvider('iacView', iacProvider);
     vscode.window.registerTreeDataProvider('vulnView', vulnProvider);
-
-    // Initialize the diagnostics collections
     secretsDiagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
     iacDiagnosticsCollection = vscode.languages.createDiagnosticCollection('iac');
-    vulnDiagnosticsCollection = vscode.languages.createDiagnosticCollection('vulnerabilities');
-
+    vulnDiagnosticsCollection = vscode.languages.createDiagnosticCollection('vuln');
+    
     // Load existing results on activation
-    loadExistingResults(secretsProvider, iacProvider, vulnProvider);
+    if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+        loadExistingResults(secretsProvider, iacProvider, vulnProvider);
+    }
 
     // Command to manually trigger the secrets scan
     let secretsScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanSecrets', (fileUri: vscode.Uri | undefined) => {
@@ -92,15 +119,15 @@ export function activate(context: vscode.ExtensionContext) {
 
 // Load existing results on activation
 function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacProvider, vulnProvider: VulnProvider) {
+    // Get workspace root path
     const workspaceFolders = vscode.workspace.workspaceFolders;
-    if (!workspaceFolders || workspaceFolders.length === 0) {
+    if (!workspaceFolders) {
         return;
     }
-
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
-
-    // Load secrets results
-    const secretsOutputFile = path.join(workspaceRoot, '.s1', 'secret-results.json');
+    
+    // Load secrets results from the new storage location
+    const secretsOutputFile = getStoragePath(workspaceRoot, 'secret');
     if (fs.existsSync(secretsOutputFile)) {
         fs.readFile(secretsOutputFile, 'utf8', (err, data) => {
             if (err) {
@@ -108,17 +135,22 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
                 return;
             }
 
-            const results = JSON.parse(data);
-            secretsProvider.refresh(results, workspaceRoot);
-            updateDiagnostics(results, workspaceRoot, secretsDiagnosticsCollection!);
+            try {
+                const results = JSON.parse(data);
+                secretsProvider.refresh(results, workspaceRoot);
+                updateDiagnostics(results, workspaceRoot, secretsDiagnosticsCollection!);
+            } catch (parseErr) {
+                console.error('Error parsing secrets results:', parseErr);
+                secretsProvider.setPlaceholderMessage('Error loading scan results.');
+            }
         });
     } else {
         // Show a message in the TreeView if no secrets results are found
         secretsProvider.setPlaceholderMessage('Run a secrets scan to see results.');
     }
 
-    // Load IaC results
-    const iacOutputFile = path.join(workspaceRoot, '.s1', 'iac-results.json');
+    // Load IaC results from the new storage location
+    const iacOutputFile = getStoragePath(workspaceRoot, 'iac');
     if (fs.existsSync(iacOutputFile)) {
         fs.readFile(iacOutputFile, 'utf8', (err, data) => {
             if (err) {
@@ -126,17 +158,22 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
                 return;
             }
 
-            const results = JSON.parse(data);
-            iacProvider.refresh(results, workspaceRoot);
-            updateDiagnostics(results, workspaceRoot, iacDiagnosticsCollection!);
+            try {
+                const results = JSON.parse(data);
+                iacProvider.refresh(results, workspaceRoot);
+                updateDiagnostics(results, workspaceRoot, iacDiagnosticsCollection!);
+            } catch (parseErr) {
+                console.error('Error parsing IaC results:', parseErr);
+                iacProvider.setPlaceholderMessage('Error loading scan results.');
+            }
         });
     } else {
         // Show a message in the TreeView if no IaC results are found
         iacProvider.setPlaceholderMessage('Run an IaC scan to see results.');
     }
     
-    // Load Vulnerability results
-    const vulnOutputFile = path.join(workspaceRoot, '.s1', 'vuln-results.json');
+    // Load Vulnerability results from the new storage location
+    const vulnOutputFile = getStoragePath(workspaceRoot, 'vuln');
     if (fs.existsSync(vulnOutputFile)) {
         fs.readFile(vulnOutputFile, 'utf8', (err, data) => {
             if (err) {
@@ -144,9 +181,14 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
                 return;
             }
 
-            const results = JSON.parse(data);
-            vulnProvider.refresh(results, workspaceRoot);
-            updateDiagnostics(results, workspaceRoot, vulnDiagnosticsCollection!);
+            try {
+                const results = JSON.parse(data);
+                vulnProvider.refresh(results, workspaceRoot);
+                updateDiagnostics(results, workspaceRoot, vulnDiagnosticsCollection!);
+            } catch (parseErr) {
+                console.error('Error parsing vulnerability results:', parseErr);
+                vulnProvider.setPlaceholderMessage('Error loading scan results.');
+            }
         });
     } else {
         // Show a message in the TreeView if no vulnerability results are found
@@ -174,7 +216,8 @@ function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac' | 'vul
     }
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
 
-    const outputFile = path.join(workspaceRoot, '.s1', `${scanType}-results.json`);
+    // Use the new storage path for results
+    const outputFile = getStoragePath(workspaceRoot, scanType);
 
     if (!fs.existsSync(path.dirname(outputFile))) {
         fs.mkdirSync(path.dirname(outputFile), { recursive: true });
@@ -183,24 +226,46 @@ function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac' | 'vul
     // Set scan in progress
     provider.setScanInProgress(true);
 
-    exec(`s1-cns-cli --output-format JSON --output-file ${outputFile} scan ${scanType} --skip-path ".s1/" -d ${workspaceRoot}`, (error, stdout, stderr) => {
+    exec(`s1-cns-cli --output-format JSON --output-file "${outputFile}" scan ${scanType} -d ${workspaceRoot}`, (error, stdout, stderr) => {
         // Clear scan in progress
         provider.setScanInProgress(false);
 
-        // if (error) {
-        //     vscode.window.showErrorMessage(`Error: ${stderr}`);
-        //     return;
-        // }
+        // Check if file exists, if not create an empty JSON array file
+        if (!fs.existsSync(outputFile)) {
+            try {
+                fs.writeFileSync(outputFile, '[]', 'utf8');
+                console.log(`Created empty results file at ${outputFile} as no detections were found`);
+            } catch (writeError) {
+                vscode.window.showErrorMessage(`Error creating empty results file: ${writeError}`);
+                return;
+            }
+        }
 
+        // Read results file
         fs.readFile(outputFile, 'utf8', (err, data) => {
             if (err) {
                 vscode.window.showErrorMessage(`Error reading results: ${err.message}`);
                 return;
             }
 
-            const results = JSON.parse(data);
-            provider.refresh(results, workspaceRoot);
-            updateDiagnostics(results, workspaceRoot, diagnosticsCollection);
+            try {
+                const results = JSON.parse(data);
+                
+                // Update UI and diagnostics
+                provider.refresh(results, workspaceRoot);
+                updateDiagnostics(results, workspaceRoot, diagnosticsCollection);
+                
+                // Show appropriate message when no detections are found
+                if (results.length === 0) {
+                    provider.setPlaceholderMessage(`No ${scanType} detections found in this workspace.`);
+                }
+            } catch (parseError) {
+                vscode.window.showErrorMessage(`Error parsing scan results: ${parseError}`);
+                // Create valid empty JSON array if parsing failed
+                fs.writeFileSync(outputFile, '[]', 'utf8');
+                provider.refresh([], workspaceRoot);
+                provider.setPlaceholderMessage(`No valid ${scanType} results found.`);
+            }
         });
     });
 }
@@ -225,8 +290,8 @@ function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCol
             leadingMessage = "[S1] Secret";
         }
         // Vulnerabilities
-        else if (diagnosticsCollection.name === "vulnerabilities") {
-            resultFilePath = result.file_path;
+        else if (diagnosticsCollection.name === "vuln") {
+            resultFilePath = result.paths[0];
             startLine = result.line_number || 1;
             endLine = startLine + 1;
             leadingMessage = "[S1] Vulnerability";
