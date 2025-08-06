@@ -6,23 +6,28 @@ import { exec } from 'child_process';
 let activeWebviewPanel: vscode.WebviewPanel | undefined = undefined;
 let secretsDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 let iacDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
+let vulnDiagnosticsCollection: vscode.DiagnosticCollection | undefined = undefined;
 
 const SUPPORTED_SECRET_LANGUAGES = ['python', 'javascript', 'php', 'xml', 'typescript', 'java', 'ruby', 'go', 'csharp', 'plaintext'];
 const SUPPORTED_IAC_LANGUAGES = ['terraform', 'yaml', 'json', 'bicep'];
+const SUPPORTED_VULN_LANGUAGES = ['python', 'javascript', 'typescript', 'java', 'ruby', 'go', 'php'];
 
 export function activate(context: vscode.ExtensionContext) {
     const secretsProvider = new SecretsProvider();
     const iacProvider = new IacProvider();
+    const vulnProvider = new VulnProvider();
 
     vscode.window.registerTreeDataProvider('secretsView', secretsProvider);
     vscode.window.registerTreeDataProvider('iacView', iacProvider);
+    vscode.window.registerTreeDataProvider('vulnView', vulnProvider);
 
     // Initialize the diagnostics collections
     secretsDiagnosticsCollection = vscode.languages.createDiagnosticCollection('secrets');
     iacDiagnosticsCollection = vscode.languages.createDiagnosticCollection('iac');
+    vulnDiagnosticsCollection = vscode.languages.createDiagnosticCollection('vulnerabilities');
 
     // Load existing results on activation
-    loadExistingResults(secretsProvider, iacProvider);
+    loadExistingResults(secretsProvider, iacProvider, vulnProvider);
 
     // Command to manually trigger the secrets scan
     let secretsScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanSecrets', (fileUri: vscode.Uri | undefined) => {
@@ -33,8 +38,13 @@ export function activate(context: vscode.ExtensionContext) {
     let iacScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanIac', (fileUri: vscode.Uri | undefined) => {
         scan(fileUri, 'iac', iacProvider, iacDiagnosticsCollection);
     });
+    
+    // Command to manually trigger the Vulnerability scan
+    let vulnScanDisposable = vscode.commands.registerCommand('sentinelone-extension.scanVuln', (fileUri: vscode.Uri | undefined) => {
+        scan(fileUri, 'vuln', vulnProvider, vulnDiagnosticsCollection);
+    });
 
-    context.subscriptions.push(secretsScanDisposable, iacScanDisposable);
+    context.subscriptions.push(secretsScanDisposable, iacScanDisposable, vulnScanDisposable);
 
     // Automatically trigger the secrets scan when a Python or JavaScript file is saved
     vscode.workspace.onDidSaveTextDocument((document) => {
@@ -47,6 +57,13 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidSaveTextDocument((document) => {
         if (SUPPORTED_IAC_LANGUAGES.includes(document.languageId)) {
             vscode.commands.executeCommand('sentinelone-extension.scanIac', document.uri);
+        }
+    });
+    
+    // Automatically trigger the Vulnerability scan when a supported file is saved
+    vscode.workspace.onDidSaveTextDocument((document) => {
+        if (SUPPORTED_VULN_LANGUAGES.includes(document.languageId)) {
+            vscode.commands.executeCommand('sentinelone-extension.scanVuln', document.uri);
         }
     });
 
@@ -74,7 +91,7 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 // Load existing results on activation
-function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacProvider) {
+function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacProvider, vulnProvider: VulnProvider) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
     if (!workspaceFolders || workspaceFolders.length === 0) {
         return;
@@ -117,23 +134,43 @@ function loadExistingResults(secretsProvider: SecretsProvider, iacProvider: IacP
         // Show a message in the TreeView if no IaC results are found
         iacProvider.setPlaceholderMessage('Run an IaC scan to see results.');
     }
+    
+    // Load Vulnerability results
+    const vulnOutputFile = path.join(workspaceRoot, '.s1', 'vuln-results.json');
+    if (fs.existsSync(vulnOutputFile)) {
+        fs.readFile(vulnOutputFile, 'utf8', (err, data) => {
+            if (err) {
+                vscode.window.showErrorMessage(`Error reading vulnerability results: ${err.message}`);
+                return;
+            }
+
+            const results = JSON.parse(data);
+            vulnProvider.refresh(results, workspaceRoot);
+            updateDiagnostics(results, workspaceRoot, vulnDiagnosticsCollection!);
+        });
+    } else {
+        // Show a message in the TreeView if no vulnerability results are found
+        vulnProvider.setPlaceholderMessage('Run a vulnerability scan to see results.');
+    }
 }
 
-// Scan for secrets or IaC
-function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac', provider: SecretsProvider | IacProvider, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
+// Scan for secrets, IaC, or vulnerabilities
+function scan(fileUri: vscode.Uri | undefined, scanType: 'secret' | 'iac' | 'vuln', provider: SecretsProvider | IacProvider | VulnProvider, diagnosticsCollection: vscode.DiagnosticCollection | undefined) {
+    // Try to use active editor file if no specific file is provided
     if (!fileUri && vscode.window.activeTextEditor) {
         fileUri = vscode.window.activeTextEditor.document.uri;
     }
 
-    if (!fileUri) {
-        vscode.window.showErrorMessage('No file or folder selected for scanning.');
-        return;
-    }
-
+    // Get workspace information
     const workspaceFolders = vscode.workspace.workspaceFolders;
     if (!workspaceFolders || workspaceFolders.length === 0) {
         vscode.window.showErrorMessage('No workspace folder is open.');
         return;
+    }
+    
+    // If no file is specified, use the workspace root instead
+    if (!fileUri) {
+        fileUri = workspaceFolders[0].uri;
     }
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
 
@@ -186,6 +223,13 @@ function updateDiagnostics(results: any[], workspaceRoot: string, diagnosticsCol
             startLine = result.detectedSecret.primaryComponentLine;
             endLine = startLine + 1;
             leadingMessage = "[S1] Secret";
+        }
+        // Vulnerabilities
+        else if (diagnosticsCollection.name === "vulnerabilities") {
+            resultFilePath = result.file_path;
+            startLine = result.line_number || 1;
+            endLine = startLine + 1;
+            leadingMessage = "[S1] Vulnerability";
         }
         // IaC
         else {
@@ -551,6 +595,104 @@ class IacProvider implements vscode.TreeDataProvider<FileItem | FindingItem | Pl
                         return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
                     }, findings[0].severity);
                     return new FileItem(relativePath, highestSeverity);
+                });
+
+                fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
+                return Promise.resolve(fileItems);
+            } else if (this.placeholderMessage) {
+                // Show the placeholder message if no results are found
+                return Promise.resolve([new PlaceholderItem(this.placeholderMessage)]);
+            } else {
+                return Promise.resolve([]);
+            }
+        }
+    }
+}
+
+class VulnProvider implements vscode.TreeDataProvider<FileItem | FindingItem | PlaceholderItem> {
+    private _onDidChangeTreeData: vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined> = new vscode.EventEmitter<FileItem | FindingItem | PlaceholderItem | undefined>();
+    readonly onDidChangeTreeData: vscode.Event<FileItem | FindingItem | PlaceholderItem | undefined> = this._onDidChangeTreeData.event;
+
+    private files: Map<string, FindingItem[]> = new Map();
+    private placeholderMessage: string | undefined = undefined;
+    private scanInProgress: boolean = false; // Track whether a scan is in progress
+
+    refresh(results: any[], workspaceRoot: string) {
+        this.files.clear();
+        this.placeholderMessage = undefined; // Clear the placeholder message when results are loaded
+
+        // Process vulnerability findings which have a different structure
+        results.forEach((result) => {
+            // For vulnerability findings, each path in the paths array is a separate file
+            if (result.paths && Array.isArray(result.paths)) {
+                result.paths.forEach((filePath: string) => {
+                    // Ensure path starts with / for consistency
+                    const fullPath = filePath.startsWith('/') ? path.join(workspaceRoot, filePath) : path.join(workspaceRoot, '/' + filePath);
+                    const relativePath = path.relative(workspaceRoot, fullPath);
+                    // Vulnerabilities don't have line numbers, default to 1
+                    const lineNumber = 1;
+                    
+                    if (!this.files.has(relativePath)) {
+                        this.files.set(relativePath, []);
+                    }
+                    
+                    // Create a finding with vulnerability-specific information
+                    this.files.get(relativePath)!.push(new FindingItem(
+                        `${result.id}: ${result.package}@${result.version}`,
+                        result.severity,
+                        lineNumber,
+                        fullPath,
+                        {
+                            ...result,
+                            // Add display-friendly properties
+                            title: `${result.id}: ${result.description}`,
+                            description: `${result.description}\n\nPackage: ${result.package}\nVersion: ${result.version}\nFixed in: ${result.fixedVersions || 'N/A'}\nCVSS Score: ${result.CVSSScore || 'N/A'}`,
+                            file_path: fullPath
+                        }
+                    ));
+                });
+            }
+        });
+
+        this._onDidChangeTreeData.fire(undefined);
+    }
+
+    setPlaceholderMessage(message: string) {
+        this.placeholderMessage = message;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    setScanInProgress(inProgress: boolean) {
+        this.scanInProgress = inProgress;
+        this._onDidChangeTreeData.fire(undefined); // Refresh the TreeView
+    }
+
+    getTreeItem(element: FileItem | FindingItem | PlaceholderItem): vscode.TreeItem {
+        return element;
+    }
+
+    getChildren(element?: FileItem | FindingItem | PlaceholderItem): Thenable<(FileItem | FindingItem | PlaceholderItem)[]> {
+        if (element) {
+            // Return findings for a file, ordered by severity
+            if (element instanceof FileItem) {
+                const findings = this.files.get(element.relativePath) || [];
+                findings.sort((a, b) => SEVERITY_ORDER[a.severity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.severity as keyof typeof SEVERITY_ORDER]);
+                return Promise.resolve(findings);
+            }
+            return Promise.resolve([]);
+        } else {
+            // Show the scan in progress message if a scan is running
+            if (this.scanInProgress) {
+                return Promise.resolve([new PlaceholderItem('Scan in progress...')]);
+            }
+
+            // Return all files, ordered by the highest severity of their findings
+            if (this.files.size > 0) {
+                const fileItems = Array.from(this.files.entries()).map(([relativePath, findings]) => {
+                    const highestSeverity = findings.reduce((max, finding) => {
+                        return SEVERITY_ORDER[finding.severity as keyof typeof SEVERITY_ORDER] < SEVERITY_ORDER[max as keyof typeof SEVERITY_ORDER] ? finding.severity : max;
+                    }, findings[0].severity);
+                    return new FileItem(relativePath, highestSeverity.toUpperCase());
                 });
 
                 fileItems.sort((a, b) => SEVERITY_ORDER[a.highestSeverity as keyof typeof SEVERITY_ORDER] - SEVERITY_ORDER[b.highestSeverity as keyof typeof SEVERITY_ORDER]);
